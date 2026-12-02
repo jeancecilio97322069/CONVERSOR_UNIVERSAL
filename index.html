@@ -64,6 +64,12 @@ input[type=checkbox],input[type=radio]{accent-color:var(--g);width:16px;height:1
 .tree-tools{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .tree .fh{justify-content:space-between}
 .tree .fhl{display:flex;align-items:center;gap:8px;cursor:pointer}
+.tree .fhr{display:flex;align-items:center;gap:8px}
+.tree .ed{border:1px solid #cfd8cf;background:#fff;border-radius:8px;padding:3px 9px;font-size:12.5px;font-weight:700;color:#1d5c2e;cursor:pointer}
+.tree .edf{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;padding:10px 12px;background:#eef5ee;border-top:1px solid #dfe9df}
+.tree .edf label{display:flex;flex-direction:column;font-size:11.5px;font-weight:700;color:#555;flex:1 1 150px}
+.tree .edf input[type=text]{margin-top:3px;padding:7px 9px;border:1.5px solid #cfd8cf;border-radius:8px;font-size:15px;font-weight:600}
+.tree .edf .btn{padding:7px 14px}
 .tree .ti{display:inline-flex;align-items:center;gap:5px}
 input.sw{-webkit-appearance:none;appearance:none;width:20px;height:20px;border:1px solid rgba(0,0,0,.25);border-radius:5px;padding:0;background:none;cursor:pointer;flex-shrink:0}
 input.sw::-webkit-color-swatch-wrapper{padding:0}
@@ -1966,7 +1972,9 @@ function exportAll(lines,fmt,opts){
   const groups=groupLines(ls,opts.split||"tudo");
   return groups.map(g=>{
     const files=w.fn(g.lines,Object.assign({},opts,{groupName:g.name}));
-    const fname=w.prefix+(g.name?"_"+safeName(g.name):"")+"."+w.ext;
+    const farmsG=[...new Set(g.lines.map(l=>l.farm))];
+    const tag=g.name?g.name:(farmsG.length===1?farmsG[0]:"");
+    const fname=w.prefix+(tag?"_"+safeName(tag):"")+"."+w.ext;
     return {name:g.name,fname,lines:g.lines.length,zip:zipStore(files),files:files.length,curves:files.filter(f=>f.name.endsWith(".gjson")).length,stats};
   });
 }
@@ -2143,7 +2151,7 @@ function applyMap(){
 
 /* ------------------------ conferencia/mapa ------------------------ */
 function setLines(lines){
-  S.lines=lines; S.off=new Set(); S.userCol={};
+  S.lines=lines; S.off=new Set(); S.userCol={}; S.renamed=false; S.editing=null;
   $('c3').hidden=false; $('c4').hidden=false; $('downloads').innerHTML='';
   renderTree(); renderMap(true); updOuts();
 }
@@ -2167,7 +2175,9 @@ function renderTree(){ if(window.smpPreview) setTimeout(window.smpPreview,0);
   [...fm.keys()].sort(natCmp).forEach(function(fk){
     var p=fk.split('\u0001'), tm=fm.get(fk), tot=0; tm.forEach(function(v){tot+=v;});
     var fcol=col[fk+'\u0001'+[...tm.keys()].sort(natCmp)[0]];
-    h+='<div class="farm"><div class="fh"><label class="fhl"><input type="checkbox" data-farm="'+esc(fk)+'"><span>'+esc(p[1])+' <small>'+esc(p[0])+' • '+tm.size+' talhão(ões) • '+tot+' linha(s)</small></span></label><input type="color" class="sw" title="Cor de toda a fazenda" data-fcol="'+esc(fk)+'" value="'+fcol+'"></div><div class="tl">';
+    h+='<div class="farm"><div class="fh"><label class="fhl"><input type="checkbox" data-farm="'+esc(fk)+'"><span>'+esc(p[1])+' <small>'+esc(p[0])+' • '+tm.size+' talhão(ões) • '+tot+' linha(s)</small></span></label><span class="fhr"><button type="button" class="ed" data-ed="'+esc(fk)+'" title="Editar cliente e fazenda">✎ Editar</button><input type="color" class="sw" title="Cor de toda a fazenda" data-fcol="'+esc(fk)+'" value="'+fcol+'"></span></div>'+
+      (S.editing===fk?'<div class="edf"><label>Cliente<input type="text" id="edC" value="'+esc(p[0])+'"></label><label>Fazenda<input type="text" id="edF" value="'+esc(p[1])+'"></label><button type="button" class="btn" id="edOk">Salvar</button><button type="button" class="btn alt" id="edNo">Cancelar</button></div>':'')+
+      '<div class="tl">';
     [...tm.keys()].sort(natCmp).forEach(function(t){
       var k=fk+'\u0001'+t;
       h+='<span class="ti"><input type="color" class="sw" title="Cor do talhão" data-col="'+esc(k)+'" value="'+col[k]+'"><label><input type="checkbox" data-key="'+esc(k)+'"'+(S.off.has(k)?'':' checked')+'>'+esc(t)+' <small style="color:#888">('+tm.get(t)+')</small></label></span>';
@@ -2175,6 +2185,13 @@ function renderTree(){ if(window.smpPreview) setTimeout(window.smpPreview,0);
     h+='</div></div>';
   });
   $('tree').innerHTML=h;
+  $('tree').querySelectorAll('button[data-ed]').forEach(function(b){ b.onclick=function(){ S.editing=S.editing===this.dataset.ed?null:this.dataset.ed; renderTree(); var c=$('edF'); if(c){ c.focus(); c.select(); } }; });
+  if(S.editing && $('edOk')){
+    var fkE=S.editing;
+    $('edOk').onclick=function(){ renameFarm(fkE, $('edC').value, $('edF').value); };
+    $('edNo').onclick=function(){ S.editing=null; renderTree(); };
+    [$('edC'),$('edF')].forEach(function(i){ i.onkeydown=function(e){ if(e.key==='Enter') $('edOk').click(); if(e.key==='Escape') $('edNo').click(); }; });
+  }
   $('tree').querySelectorAll('input[data-col]').forEach(function(c){ c.onchange=function(){ setColor([this.dataset.col],this.value); }; });
   $('tree').querySelectorAll('input[data-fcol]').forEach(function(c){ c.onchange=function(){ var fk=this.dataset.fcol;
     setColor(S.lines.map(tkey).filter(function(k,i,a){return k.indexOf(fk+'\u0001')===0&&a.indexOf(k)===i;}),this.value); }; });
@@ -2183,6 +2200,38 @@ function renderTree(){ if(window.smpPreview) setTimeout(window.smpPreview,0);
     $('tree').querySelectorAll('input[data-key]').forEach(function(k){ if(k.dataset.key.indexOf(fk+'\u0001')===0){ k.checked=on; if(on) S.off.delete(k.dataset.key); else S.off.add(k.dataset.key);} });
     syncFarms(); renderMap(false); updSum(); }; });
   syncFarms(); updSum();
+}
+/* renomeia cliente/fazenda de todas as linhas daquela fazenda (vale pra todos os arquivos gerados) */
+function cleanName(s){ return String(s==null?'':s).replace(/[\\/:*?"<>|]/g,' ').replace(/\s+/g,' ').trim(); }
+function renameFarm(fk, newC, newF){
+  var p=fk.split('\u0001'), oc=p[0], of=p[1];
+  newC=cleanName(newC); newF=cleanName(newF);
+  if(!newC||!newF){ alert('Cliente e fazenda não podem ficar vazios.'); return; }
+  if(newC===oc && newF===of){ S.editing=null; renderTree(); return; }
+  // se já existe fazenda com esse nome, as linhas entram nela (mesmos GUIDs, sem duplicar no monitor)
+  var tgt=S.lines.find(function(l){ return l.client===newC && l.farm===newF && !(l.client===oc && l.farm===of); });
+  var tgtC=S.lines.find(function(l){ return l.client===newC && !(l.client===oc && l.farm===of); });
+  var remap={};
+  S.lines.forEach(function(l){
+    if(l.client!==oc || l.farm!==of) return;
+    var k0=tkey(l);
+    if(newF!==of || newC!==oc){
+      // fazenda nova pro monitor: GUIDs novos (não confunde com a original)
+      delete l.farmGuid; delete l.fieldGuid; delete l.gen4Guid; delete l.erid; delete l.farmLM; delete l.fieldLM;
+      if(tgt){ l.farmGuid=tgt.farmGuid; if(tgt.farmLM) l.farmLM=tgt.farmLM; }
+    }
+    if(newC!==oc){ delete l.clientGuid; if(tgtC && tgtC.clientGuid) l.clientGuid=tgtC.clientGuid; }
+    l.client=newC; l.farm=newF;
+    remap[k0]=tkey(l);
+  });
+  Object.keys(remap).forEach(function(k0){
+    var k1=remap[k0];
+    if(S.off.has(k0)){ S.off.delete(k0); S.off.add(k1); }
+    if(S.userCol[k0]){ S.userCol[k1]=S.userCol[k0]; delete S.userCol[k0]; }
+  });
+  S.renamed=true; S.editing=null;
+  log('Renomeado: '+oc+' / '+of+'  →  '+newC+' / '+newF);
+  renderTree(); renderMap(false); updOuts(); $('downloads').innerHTML='';
 }
 function syncFarms(){
   $('tree').querySelectorAll('input[data-farm]').forEach(function(f){
@@ -2255,7 +2304,7 @@ function updOuts(){
   $('go').textContent=fs.length>1?'Gerar arquivos ('+fs.length+' monitores)':'Gerar arquivos';
   var w=fs.length?'':'Marque ao menos um monitor de saída.';
   if(f==='taskdata') w='TASKDATA gerado pela norma ISO 11783-10 (linhas como padrão de guiagem). Ainda não foi conferido no monitor — teste antes de mandar pro campo.';
-  else if(f==='gs3'&&S.fmt==='gs3') w='GS3 → GS3: com todos os talhões marcados o export sai igual ao original; se desmarcar algum, o GS3 é regerado só com os marcados.';
+  else if(f==='gs3'&&S.fmt==='gs3') w=S.renamed?'GS3 → GS3 com cliente/fazenda renomeados: o GS3 é regerado com os nomes novos.':'GS3 → GS3: com todos os talhões marcados o export sai igual ao original; se desmarcar algum, o GS3 é regerado só com os marcados.';
   else if(f===S.fmt||(f==='kmz'&&S.fmt==='kml')) w='A saída é do mesmo formato da entrada (útil pra reorganizar cliente/fazenda ou filtrar talhões).';
   warn('warn4',w); $('downloads').innerHTML='';
 }
@@ -2308,8 +2357,9 @@ $('go').onclick=function(){
     try{
       $('downloads').innerHTML='';
       fmts.forEach(function(f){
-      if(f==='gs3'&&S.fmt==='gs3'&&ls.length===S.lines.length&&!opts.simplify){
+      if(f==='gs3'&&S.fmt==='gs3'&&ls.length===S.lines.length&&!opts.simplify&&!S.renamed){
         var g=exportGS3(S.items,opts.clientEqFarm,S.zipPrefix);
+        var fz=[...new Set(S.lines.map(function(l){return l.farm;}))]; if(fz.length===1) g.fname='GS3_2630_'+safeName(fz[0])+'.zip';
         addDownload(g,'application/zip',g.files+' arquivo(s)'+(opts.clientEqFarm?' • '+g.farms+' fazenda(s) com cliente = fazenda':' • sem alteração de cliente'));
         log('Gerado '+g.fname+' ('+g.files+' arquivos)');
       } else {

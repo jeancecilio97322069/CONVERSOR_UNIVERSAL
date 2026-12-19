@@ -104,6 +104,9 @@ details.logw{margin:0 14px 24px;font-size:12.5px;color:var(--muted)}
 details.logw summary{cursor:pointer;padding:6px 4px}
 #log{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#cfe6d4;background:#0f1a12;border-radius:10px;padding:10px;white-space:pre-wrap;max-height:220px;overflow:auto;line-height:1.45;margin-top:6px}
 .leaflet-popup-content{font-size:12.5px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.chips button{border:1.5px solid var(--g);background:#fff;color:var(--g);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.chips button.on{background:var(--g);color:#fff}
 </style>
 <style>/* required styles */
 
@@ -783,7 +786,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
 <section class="card" id="c1">
   <div class="card-label"><span class="n">1</span>Entrada</div>
-  <label class="f" for="fmtIn">Formato de origem</label>
+  <label class="f" for="fmtIn">Formato de origem <span style="font-weight:400;opacity:.7">(Auto reconhece pela estrutura; se errar, toque no monitor certo)</span></label>
   <select id="fmtIn">
     <option value="auto">Detectar automaticamente</option>
     <option value="shp">Shapefile (QGIS / CAD)</option>
@@ -794,11 +797,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <option value="topcon">Topcon OptimalLines (X25/X35)</option>
     <option value="taskdata">TASKDATA ISO-XML (Topcon/ISOBUS)</option>
   </select>
+  <div class="chips" id="fmtChips"></div>
   <div class="note" id="fmtNote"></div>
   <div id="zone">
     <div id="zi">&#128193;</div>
     <div id="zt">Selecione os arquivos, a pasta ou um .zip</div>
-    <div id="zs">SHP: mande .shp + .dbf + .prj juntos &bull; Monitores: a pasta exportada ou zipada (Trimble: a pasta AgGPS inteira, que traz Data/Cliente/Fazenda/Talhão; Topcon: a pasta OptimalLines)<br>No iPhone use Arquivos ou .zip (pasta só no computador)</div>
+    <div id="zs">SHP: mande .shp + .dbf + .prj juntos &bull; Monitores: pode subir a estrutura inteira ou só a pasta da fazenda/zona (GS3: a pasta da zona com RCD; Trimble: a pasta da fazenda com os talhões; Topcon: a pasta da fazenda)<br>No iPhone use Arquivos ou .zip (pasta só no computador)</div>
     <div class="pick-row">
       <button type="button" class="btn" id="bFiles">&#128196;&nbsp;Arquivos</button>
       <button type="button" class="btn alt" id="bDir">&#128193;&nbsp;Pasta</button>
@@ -1239,8 +1243,31 @@ function trimbleKey(path,loose){
   const fromIdx=i=>({client:s[i+1],farm:s[i+2],field:s[i+3]});
   for(let k=0;k<n-1;k++) if(s[k].toLowerCase()==="aggps" && s[k+1].toLowerCase()==="data") return n-(k+1)===5?fromIdx(k+1):null;
   for(let k=0;k<n;k++) if(s[k].toLowerCase()==="data" && n-k===5) return fromIdx(k);
-  if(loose && n>=4) return {client:s[n-4],farm:s[n-3],field:s[n-2]};
+  if(loose){
+    const d=s.slice(0,-1);                       // pastas acima do .shp
+    if(!d.length) return null;
+    if(d.length>=2 && /^execut/i.test(d[d.length-1])) return null; // cobertura executada, nao e linha de guia
+    if(d.length>=3) return {client:d[d.length-3],farm:d[d.length-2],field:d[d.length-1]};
+    if(d.length===2) return {client:d[0],farm:d[0],field:d[1]};   // subiu a pasta da fazenda/zona
+    return {client:d[0],farm:d[0],field:d[0]};                     // subiu a pasta do talhao
+  }
   return null;
+}
+/* assinatura Trimble sem a pasta AgGPS: LineFeature/AreaFeature/PointFeature.shp ou o .pos de referencia na mesma pasta */
+function looksTrimble(ps){
+  const low=ps.map(p=>p.toLowerCase());
+  const posDirs=new Set(low.filter(p=>p.endsWith(".pos")).map(dirName));
+  return low.some(p=>p.endsWith(".shp") && (/^(line|area|point)feature\.shp$/.test(baseName(p)) || posDirs.has(dirName(p))));
+}
+/* assinatura Topcon sem a pasta OptimalLines: <PASTA>/<PASTA>.shp com DBF de campo CODE */
+function looksTopcon(items){
+  const by=new Map(); for(const it of items) by.set(normPath(it.path).toLowerCase(),it);
+  return items.some(it=>{
+    const p=normPath(it.path), lp=p.toLowerCase(); if(!lp.endsWith(".shp")) return false;
+    const s=p.split("/"), same=s.length>=2 && s[s.length-2].toLowerCase()===stem(p).toLowerCase();
+    const d=by.get(lp.slice(0,-4)+".dbf"); if(!d) return false;
+    try{ const f=readDbf(d.bytes).fields.map(x=>String(x.name).toUpperCase()); return f.includes("CODE") && (f.length===1 || (same && f.length<=2)); }catch(e){ return false; }
+  });
 }
 function detectFormat(items){
   const ps=items.map(i=>normPath(i.path)), low=ps.map(p=>p.toLowerCase());
@@ -1249,6 +1276,8 @@ function detectFormat(items){
   if(low.some(p=>baseName(p)==="setup.fds") || low.some(p=>p.endsWith(".fdshape"))) return "gs3";
   if(ps.some(p=>p.toLowerCase().endsWith(".shp") && topconKey(p))) return "topcon";
   if(ps.some(p=>p.toLowerCase().endsWith(".shp") && trimbleKey(p))) return "trimble";
+  if(looksTrimble(ps)) return "trimble";
+  if(looksTopcon(items)) return "topcon";
   if(low.some(p=>p.endsWith(".shp"))) return "shp";
   if(low.some(p=>p.endsWith(".kml")||p.endsWith(".kmz"))) return "kml";
   return null;
@@ -1462,7 +1491,7 @@ function readTrimble(items){
   const lines=[], warn=[];
   const shps=items.filter(it=>normPath(it.path).toLowerCase().endsWith(".shp"));
   const strict=shps.some(it=>trimbleKey(it.path));
-  if(!strict) warn.push("Pasta AgGPS/Data nao encontrada: usei as 3 pastas acima de cada .shp como cliente/fazenda/talhao");
+  if(!strict) warn.push("Sem a pasta AgGPS/Data: usei as pastas enviadas (fazenda/talhao; cliente = fazenda quando nao houver nivel de cliente). Ajuste no ✎ Editar se precisar");
   for(const it of shps){
     const p=normPath(it.path), key=trimbleKey(p,!strict);
     if(!key){ warn.push("Fora da estrutura Cliente/Fazenda/Talhao (ignorado): "+p); continue; }
@@ -1491,8 +1520,7 @@ function readTrimble(items){
 function topconKey(path,loose){
   const s=normPath(path).split("/"), n=s.length;
   for(let k=0;k<n-2;k++) if(s[k].toLowerCase()==="optimallines") return n-k===3?{farm:s[k+1]}:null;
-  if(loose && n>=2) return {farm:s[n-2]};
-  if(loose) return {farm:stem(path)};
+  if(loose) return {farm:stem(path)};   // no Topcon o nome do .shp e o nome da fazenda
   return null;
 }
 function readTopcon(items){
@@ -1826,13 +1854,17 @@ function rewriteSetupBytes(bytes){
   return {bytes:body, farms:farms.length, map};
 }
 
-function exportGS3(items,cef,stripPrefix){
+function exportGS3(items,cef,stripPrefix,srcName){
   const out=[]; let farms=0;
   // so os arquivos do export GS3 (o zip pode trazer outras marcas juntas)
   const roots=items.map(i=>normPath(i.path)).filter(p=>/(^|\/)RCD\/EIC\/setup\.fds$/i.test(p)).map(p=>p.replace(/RCD\/EIC\/setup\.fds$/i,""));
   if(roots.length) items=items.filter(i=>roots.some(r=>normPath(i.path).startsWith(r)));
+  const zoneOf=r=>{ const s=r.replace(/\/$/,"").split("/").filter(Boolean); return s.length?s[s.length-1]:(srcName||"LINHAS"); };
   for(const it of items){
-    let p=normPath(it.path); if(stripPrefix&&p.startsWith(stripPrefix)) p=p.slice(stripPrefix.length);
+    let p=normPath(it.path);
+    const r=roots.filter(r=>p.startsWith(r)).sort((a,b)=>b.length-a.length)[0];
+    if(r!=null){ let z=zoneOf(r); if(/^gs3_2630$/i.test(z)) z="LINHAS"; p="GS3_2630/"+z+"/"+p.slice(r.length); }
+    else if(stripPrefix&&p.startsWith(stripPrefix)) p=p.slice(stripPrefix.length);
     let data=it.bytes;
     if(cef && baseName(p).toLowerCase()==="setup.fds"){ const r=rewriteSetupBytes(it.bytes); if(r.bytes){ data=r.bytes; farms+=r.farms; } }
     out.push({name:p,data});
@@ -2036,7 +2068,12 @@ var zone=$('zone');
 zone.addEventListener('dragover',function(e){e.preventDefault();zone.classList.add('over');});
 zone.addEventListener('dragleave',function(){zone.classList.remove('over');});
 zone.addEventListener('drop',function(e){e.preventDefault();zone.classList.remove('over'); if(e.dataTransfer.files.length) load(Array.from(e.dataTransfer.files));});
-$('fmtIn').onchange=function(){ if(S.items) process(); };
+$('fmtIn').onchange=function(){ syncChips(); if(S.items) process(); };
+function syncChips(){ var v=$('fmtIn').value; [].forEach.call($('fmtChips').children,function(b){ b.classList.toggle('on',b.dataset.v===v); }); }
+(function(){ var c=$('fmtChips'), lab={auto:'Auto',shp:'SHP',kml:'KML/KMZ',gs3:'GS3 2630',gen4:'Gen4',trimble:'Trimble AgGPS',topcon:'Topcon',taskdata:'TASKDATA'};
+  [].forEach.call($('fmtIn').options,function(o){ var b=document.createElement('button'); b.type='button'; b.dataset.v=o.value; b.textContent=lab[o.value]||o.text; b.title=o.text;
+    b.onclick=function(){ $('fmtIn').value=o.value; $('fmtIn').onchange(); }; c.appendChild(b); });
+  $('fmtIn').style.display='none'; syncChips(); })();
 
 async function load(files){
   warn('warn1',''); bar('bar1',5);
@@ -2046,12 +2083,15 @@ async function load(files){
       var f=files[i], p=f.webkitRelativePath||f.name, b=new Uint8Array(await f.arrayBuffer()); tot+=b.length;
       if(/\.zip$/i.test(f.name)){
         var ent=await readZip(b), pre=f.name.replace(/\.zip$/i,'')+'/';
+        var tops={}; ent.forEach(function(e){ var s=normPath(e.path); tops[s.indexOf('/')<0?'':s.split('/')[0]]=1; });
+        var tk=Object.keys(tops); if(tk.length===1 && tk[0]) pre='';   // zip ja traz a pasta (ex.: FAZENDA/TALHAO/...)
         ent.forEach(function(e){ items.push({path:pre+e.path,bytes:e.bytes}); });
         log('ZIP '+f.name+': '+ent.length+' arquivo(s)');
       } else items.push({path:p,bytes:b});
       bar('bar1',5+Math.round(60*(i+1)/files.length));
     }
-    S.items=items; S.zipPrefix=(files.length===1&&/\.zip$/i.test(files[0].name))?files[0].name.replace(/\.zip$/i,'')+'/':'';
+    S.srcName=files.length===1?files[0].name.replace(/\.zip$/i,''):(files[0].webkitRelativePath?files[0].webkitRelativePath.split('/')[0]:'');
+    S.items=items; S.zipPrefix=(files.length===1&&/\.zip$/i.test(files[0].name)&&items.length&&items.every(function(it){return it.path.indexOf(files[0].name.replace(/\.zip$/i,'')+'/')===0;}))?files[0].name.replace(/\.zip$/i,'')+'/':'';
     zone.classList.add('ok');
     $('zi').textContent='✅';
     $('zt').textContent=files.length===1?files[0].name:(files[0].webkitRelativePath?files[0].webkitRelativePath.split('/')[0]:files.length+' arquivos');
@@ -2358,7 +2398,7 @@ $('go').onclick=function(){
       $('downloads').innerHTML='';
       fmts.forEach(function(f){
       if(f==='gs3'&&S.fmt==='gs3'&&ls.length===S.lines.length&&!opts.simplify&&!S.renamed){
-        var g=exportGS3(S.items,opts.clientEqFarm,S.zipPrefix);
+        var g=exportGS3(S.items,opts.clientEqFarm,S.zipPrefix,S.srcName);
         var fz=[...new Set(S.lines.map(function(l){return l.farm;}))]; if(fz.length===1) g.fname='GS3_2630_'+safeName(fz[0])+'.zip';
         addDownload(g,'application/zip',g.files+' arquivo(s)'+(opts.clientEqFarm?' • '+g.farms+' fazenda(s) com cliente = fazenda':' • sem alteração de cliente'));
         log('Gerado '+g.fname+' ('+g.files+' arquivos)');
